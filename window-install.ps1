@@ -132,6 +132,56 @@ function Install-Msi {
     Start-Process -FilePath "msiexec.exe" -ArgumentList "/i `"$FilePath`" /qn /norestart" -Verb RunAs -Wait
 }
 
+# 공식 네이티브 설치를 "격리된 자식 프로세스 + 타임아웃" 으로 실행한다.
+#  - 자식 프로세스라 install.ps1 안의 exit / Set-StrictMode / $ErrorActionPreference 가
+#    부모(이 스크립트)로 새지 않는다. 이전엔 iex 라서 install.ps1 의 exit 1
+#    (다운로드 실패·체크섬·미지원 지역) 이 npm 폴백까지 통째로 종료시켰다.
+#  - 방화벽/프록시로 'claude install' 의 시작 네트워크 호출이 막혀 행(hang) 이 나도
+#    타임아웃 후 프로세스 트리를 강제 종료 → npm 폴백으로 넘어간다 (무한 대기 제거).
+#  - 자식은 부모의 $env (DISABLE_AUTOUPDATER 등) 을 그대로 상속한다.
+#  - 임시 .ps1 은 ASCII 경로(C:\claude-code)에 둔다 — 한글 -File 인자 인코딩 회피.
+function Invoke-NativeInstaller {
+    param([int]$TimeoutSec = 360)
+    $tmpDir = "C:\claude-code"
+    if (-not (Test-Path $tmpDir)) { New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null }
+    $tmp = Join-Path $tmpDir "install-official.ps1"
+    try {
+        $oldPP = $ProgressPreference
+        $ProgressPreference = 'SilentlyContinue'
+        Invoke-WebRequest -Uri 'https://claude.ai/install.ps1' -OutFile $tmp -TimeoutSec 30 -UseBasicParsing
+        $ProgressPreference = $oldPP
+    } catch {
+        Write-Info "install.ps1 다운로드 실패(네트워크 차단 의심): $_"
+        return $false
+    }
+    try {
+        $p = Start-Process -FilePath "powershell.exe" `
+             -ArgumentList @("-NoProfile","-ExecutionPolicy","Bypass","-File",$tmp,"latest") `
+             -NoNewWindow -PassThru
+    } catch {
+        Write-Info "설치 프로세스 시작 실패: $_"
+        Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+    $elapsed = 0
+    $ok = $false
+    while ($true) {
+        if ($p.HasExited) { $ok = ($p.ExitCode -eq 0); break }
+        Start-Sleep -Seconds 5
+        $elapsed += 5
+        if ($elapsed % 20 -eq 0) { Write-Info "…설치 진행 중 (${elapsed}s 경과 / 최대 ${TimeoutSec}s)" }
+        if ($elapsed -ge $TimeoutSec) {
+            Write-Err "설치가 ${TimeoutSec}s 안에 끝나지 않아 중단 → npm 폴백 시도 (네트워크 차단 의심)"
+            Start-Process -FilePath "taskkill.exe" -ArgumentList @("/PID","$($p.Id)","/T","/F") `
+                -NoNewWindow -Wait -ErrorAction SilentlyContinue
+            $ok = $false
+            break
+        }
+    }
+    Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+    return $ok
+}
+
 # ============================================================
 # 설정
 # ============================================================
@@ -179,6 +229,19 @@ if ($isVSCode) {
 }
 
 # ============================================================
+# 0. 설치 단계 멈춤(행) 방지 — 이 프로세스 한정으로만 시작 네트워크 호출 억제
+#    'claude install' 이 시작 시 비필수 네트워크 호출(autoupdater/telemetry)을
+#    하다 방화벽·프록시에 막히면 무한 대기하는 사례가 있다. 그 호출을 설치하는
+#    동안만 끄기 위해 *process-scope* $env 로만 설정한다 (자식 프로세스가 상속).
+#    주의: 커밋 7fdcb90 에서 의도적으로 제거한 "영구 User-scope 주입"은 다시
+#    넣지 않는다 — 전역 침습을 피하려는 그 결정을 유지한다. 여기 값은 스크립트가
+#    끝나면 사라지고 다른 터미널/프로젝트에는 영향을 주지 않는다. 무한 대기의
+#    실질 안전망은 아래 Invoke-NativeInstaller 의 타임아웃이다.
+# ============================================================
+$env:DISABLE_AUTOUPDATER = "1"
+$env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
+
+# ============================================================
 # 1. Git 설치 (선택 — Claude Code 의 Bash 도구용, 없어도 동작)
 # ============================================================
 Write-Step "Git 확인 중..."
@@ -222,13 +285,10 @@ if ($claudePath) {
     Write-Success "이미 설치됨: $claudePath"
     $installVia = if ($claudePath -like "*\.local\bin\*") { 'native' } else { 'npm' }
 } else {
-    Write-Info "irm https://claude.ai/install.ps1 | iex"
-    Write-Info "다운로드/설치 중... (1-2분)"
-    try {
-        $installer = (New-Object System.Net.WebClient).DownloadString('https://claude.ai/install.ps1')
-        Invoke-Expression $installer
-    } catch {
-        Write-Info "네이티브 설치 실패 → npm 폴백으로 전환: $_"
+    Write-Info "공식 설치 스크립트를 격리 실행합니다 (타임아웃·폴백 보호)."
+    Write-Info "다운로드/설치 중... 수십 MB라 1-3분 걸릴 수 있습니다 (진행 메시지가 주기적으로 표시됨)."
+    if (-not (Invoke-NativeInstaller -TimeoutSec 360)) {
+        Write-Info "네이티브 설치 미완료/시간초과 → npm 방식으로 폴백합니다."
     }
     Update-Path
     $claudePath = Resolve-ClaudePath
