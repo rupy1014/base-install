@@ -16,7 +16,7 @@ print_success() { echo -e "${GREEN}✅ $1${NC}"; }
 print_error()   { echo -e "${RED}❌ $1${NC}"; }
 print_info()    { echo -e "${GRAY}   $1${NC}"; }
 
-BASE_URL="https://raw.githubusercontent.com/rupy1014/base-install/main"
+BASE_URL="${CLAUDERS_BASE_URL:-https://raw.githubusercontent.com/rupy1014/base-install/main}"
 FAILED=()
 
 find_brew() {
@@ -72,9 +72,9 @@ elif app_installed "Aside.app"; then
     print_success "Aside 이미 설치됨"
 else
     os_major=$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)
-    if [ -n "$os_major" ] && [ "$os_major" -lt 13 ]; then
-        print_error "Aside 는 macOS 13 이상에서 돌아갑니다 (지금 $(sw_vers -productVersion)). 건너뜁니다."
-        FAILED+=("Aside (macOS 13 이상 필요)")
+    if [ -n "$os_major" ] && [ "$os_major" -lt 15 ]; then
+        print_error "Aside 는 macOS 15 이상에서 돌아갑니다 (지금 $(sw_vers -productVersion)). 건너뜁니다."
+        FAILED+=("Aside (macOS 15 이상 필요)")
     else
         if [ -n "$BREW_CMD" ]; then
             print_info "Homebrew 로 설치 중... (aside)"
@@ -102,6 +102,46 @@ else
 fi
 
 # ------------------------------------------------------------
+# 2-1. aside 명령어 — Claude Code 가 Aside 를 부를 때 쓰는 터미널 명령어.
+#      앱과 따로 설치된다. 이게 없으면 Claude Code 가 Aside 를 못 찾는다.
+# ------------------------------------------------------------
+ASIDE_BIN_DIR="${ASIDE_CLI_BIN_DIR:-$HOME/.local/bin}"
+find_aside_cli() {
+    if command -v aside > /dev/null 2>&1; then command -v aside
+    elif [ -x "$ASIDE_BIN_DIR/aside" ]; then echo "$ASIDE_BIN_DIR/aside"; fi
+}
+ASIDE_CLI=""
+if [ -z "$CLAUDERS_SKIP_ASIDE" ] && app_installed "Aside.app"; then
+    print_step "aside 명령어 확인 중..."
+    ASIDE_CLI=$(find_aside_cli)
+    if [ -n "$ASIDE_CLI" ]; then
+        print_success "aside 명령어 이미 설치됨"
+    else
+        print_info "설치 중... (releases.aside.com/install.sh)"
+        if curl -fsSL -o "$TMP/aside-cli-install.sh" https://releases.aside.com/install.sh; then
+            bash "$TMP/aside-cli-install.sh" > "$TMP/aside-cli.log" 2>&1 || true
+        fi
+        ASIDE_CLI=$(find_aside_cli)
+        if [ -n "$ASIDE_CLI" ]; then print_success "aside 명령어 설치 완료!"
+        else
+            print_error "aside 명령어 설치 실패 — Aside 앱의 설정 > 개발자(Developers)에서 CLI 설치를 눌러 주세요."
+            [ -f "$TMP/aside-cli.log" ] && tail -n 5 "$TMP/aside-cli.log"
+            FAILED+=("aside 명령어")
+        fi
+    fi
+    # 새 터미널에서도 aside 가 잡히게 PATH 를 등록한다
+    if [ -n "$ASIDE_CLI" ]; then
+        aside_dir=$(dirname "$ASIDE_CLI")
+        for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
+            if ! grep -qF "$aside_dir" "$rc" 2>/dev/null; then
+                printf '\n# Aside CLI\nexport PATH="%s:$PATH"\n' "$aside_dir" >> "$rc"
+            fi
+        done
+        export PATH="$aside_dir:$PATH"
+    fi
+fi
+
+# ------------------------------------------------------------
 # 3. Claude Code — 기존 설치 스크립트를 그대로 쓴다
 # ------------------------------------------------------------
 if [ -n "$CLAUDERS_SKIP_CLAUDE" ]; then
@@ -120,6 +160,18 @@ fi
 # ------------------------------------------------------------
 # 마무리
 # ------------------------------------------------------------
+# ------------------------------------------------------------
+# 3-1. Claude Code 에 Aside 쓰는 법을 알려 준다 (aside-browser 스킬)
+# ------------------------------------------------------------
+if [ -n "$ASIDE_CLI" ]; then
+    print_step "Claude Code 에 Aside 연결 중..."
+    if "$ASIDE_CLI" skills install ${CLAUDERS_ASIDE_SKILL_ARGS:---target claude-code} > "$TMP/aside-skill.log" 2>&1; then
+        print_success "연결 완료 — Claude Code 에서 「Aside로 ~해 줘」라고 하면 됩니다."
+    else
+        print_info "연결을 건너뜁니다. 나중에 터미널에서: aside skills install --target claude-code"
+    fi
+fi
+
 echo ""
 if [ ${#FAILED[@]} -eq 0 ]; then
     print_success "준비 끝! VS Code 를 열고 아래 터미널에서 claude 를 쳐 보세요."

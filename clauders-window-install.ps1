@@ -22,7 +22,7 @@ function Write-Err     { param([string]$m) Write-Host "❌ $m" -ForegroundColor 
 function Write-Info    { param([string]$m) Write-Host "   $m" -ForegroundColor Gray }
 function Test-Command  { param([string]$c) return $null -ne (Get-Command $c -ErrorAction SilentlyContinue) }
 
-$BaseUrl = "https://raw.githubusercontent.com/rupy1014/base-install/main"
+$BaseUrl = if ($env:CLAUDERS_BASE_URL) { $env:CLAUDERS_BASE_URL } else { "https://raw.githubusercontent.com/rupy1014/base-install/main" }
 $Failed  = New-Object System.Collections.Generic.List[string]
 $TmpDir  = Join-Path $env:TEMP "clauders-install"
 New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
@@ -104,6 +104,54 @@ if ($env:CLAUDERS_SKIP_ASIDE) {
 }
 
 # ------------------------------------------------------------
+# 2-1. aside 명령어 — Claude Code 가 Aside 를 부를 때 쓰는 터미널 명령어.
+#      앱과 따로 설치된다. 이게 없으면 Claude Code 가 Aside 를 못 찾는다.
+# ------------------------------------------------------------
+function Find-AsideCli {
+    $cmd = Get-Command aside -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $dir = if ($env:ASIDE_CLI_INSTALL_DIR) { $env:ASIDE_CLI_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Aside\CLI" }
+    if (Test-Path $dir) {
+        $exe = Get-ChildItem -Path $dir -Filter "aside.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($exe) { return $exe.FullName }
+    }
+    return $null
+}
+$AsideCli = $null
+if (-not $env:CLAUDERS_SKIP_ASIDE) {
+    Write-Step "aside 명령어 확인 중..."
+    $AsideCli = Find-AsideCli
+    if ($AsideCli) {
+        Write-Success "aside 명령어 이미 설치됨"
+    } else {
+        try {
+            # Aside 가 서명해서 배포하는 설치 파일이다. 파일로 받아 서명을 확인하고 돌린다.
+            $cliInstaller = Join-Path $TmpDir "aside-install.ps1"
+            Write-Info "설치 중... (releases.aside.com/install.ps1)"
+            Invoke-WebRequest -UseBasicParsing -Uri "https://releases.aside.com/install.ps1" -OutFile $cliInstaller
+            $sig = Get-AuthenticodeSignature -LiteralPath $cliInstaller
+            if ($sig.Status -ne "Valid") { throw "설치 파일 서명 확인 실패 ($($sig.Status))" }
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $cliInstaller
+        } catch {
+            Write-Info "설치 중 문제: $_"
+        }
+        $AsideCli = Find-AsideCli
+        if ($AsideCli) { Write-Success "aside 명령어 설치 완료!" }
+        else { Write-Err "aside 명령어 설치 실패 — Aside 앱의 설정 > 개발자(Developers)에서 CLI 설치를 눌러 주세요."; $Failed.Add("aside 명령어") }
+    }
+    # 이 창과 새 터미널에서 aside 가 잡히게 PATH 를 맞춘다
+    if ($AsideCli) {
+        $asideDir = Split-Path -Parent $AsideCli
+        if (($env:Path -split ";") -notcontains $asideDir) { $env:Path = "$asideDir;$env:Path" }
+        $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+        if (-not $userPath) { $userPath = "" }
+        if (($userPath -split ";") -notcontains $asideDir) {
+            [Environment]::SetEnvironmentVariable("Path", ($userPath.TrimEnd(";") + ";" + $asideDir).TrimStart(";"), "User")
+        }
+    }
+}
+
+# ------------------------------------------------------------
 # 3. Claude Code — 기존 설치 스크립트를 그대로 쓴다
 # ------------------------------------------------------------
 if ($env:CLAUDERS_SKIP_CLAUDE) {
@@ -131,6 +179,20 @@ if ($env:CLAUDERS_SKIP_CLAUDE) {
     } catch {
         Write-Err "Claude Code 설치 스크립트를 실행하지 못했습니다: $_"
         $Failed.Add("Claude Code")
+    }
+}
+
+# ------------------------------------------------------------
+# 3-1. Claude Code 에 Aside 쓰는 법을 알려 준다 (aside-browser 스킬)
+# ------------------------------------------------------------
+if ($AsideCli) {
+    Write-Step "Claude Code 에 Aside 연결 중..."
+    try {
+        & $AsideCli skills install --target claude-code *> $null
+        if ($LASTEXITCODE -eq 0) { Write-Success "연결 완료 — Claude Code 에서 「Aside로 ~해 줘」라고 하면 됩니다." }
+        else { Write-Info "연결을 건너뜁니다. 나중에 터미널에서: aside skills install --target claude-code" }
+    } catch {
+        Write-Info "연결을 건너뜁니다. 나중에 터미널에서: aside skills install --target claude-code"
     }
 }
 

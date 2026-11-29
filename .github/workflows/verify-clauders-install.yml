@@ -1,0 +1,52 @@
+name: verify-clauders-install
+# 수강생이 치는 한 줄 설치 명령을 새 맥·윈도우에서 그대로 돌려 본다.
+on:
+  workflow_dispatch:
+  push:
+    paths: ['clauders-*-install.*', 'mac-install.sh', 'window-install.ps1', '.github/workflows/verify-clauders-install.yml']
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      CLAUDERS_BASE_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}
+    steps:
+      - name: install (curl | bash)
+        run: curl -fsSL "$CLAUDERS_BASE_URL/clauders-mac-install.sh" | bash
+      - name: check
+        if: always()
+        run: |
+          sw_vers -productVersion
+          ls -d "/Applications/Visual Studio Code.app" /Applications/Aside.app
+          export PATH="$HOME/.local/bin:$PATH"
+          aside --version
+          claude --version
+          test -f "$HOME/.claude/skills/aside-browser/SKILL.md" && echo "aside skill ok"
+          zsh -ic 'command -v aside && command -v claude'
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      CLAUDERS_BASE_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}
+    steps:
+      - name: install (irm | iex, Windows PowerShell 5.1)
+        shell: powershell
+        timeout-minutes: 25
+        run: |
+          $PSVersionTable.PSVersion.ToString()
+          irm "$env:CLAUDERS_BASE_URL/clauders-window-install.ps1" | iex
+      - name: check
+        if: always()
+        shell: powershell
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User")
+          $fail = 0
+          foreach ($c in "code","aside","claude") {
+            $g = Get-Command $c -ErrorAction SilentlyContinue
+            if ($g) { "$c -> $($g.Source)" } else { "$c NOT FOUND"; $fail = 1 }
+          }
+          if (Get-Command aside -ErrorAction SilentlyContinue) { aside --version }
+          if (Get-Command claude -ErrorAction SilentlyContinue) { claude --version }
+          "aside app dirs:"; Get-ChildItem "$env:LOCALAPPDATA\Aside" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
+          "aside skill: " + (Test-Path "$env:USERPROFILE\.claude\skills\aside-browser\SKILL.md")
+          exit $fail
