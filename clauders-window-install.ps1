@@ -39,6 +39,7 @@ function Test-VSCode {
 
 # Aside 는 설치 위치가 판마다 달라질 수 있어 시작 메뉴 바로 가기와 흔한 설치 폴더를 같이 본다
 function Test-Aside {
+    if (Get-Process -Name "Aside" -ErrorAction SilentlyContinue) { return $true }
     $menus = @("$env:APPDATA\Microsoft\Windows\Start Menu\Programs", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs")
     foreach ($m in $menus) {
         if ((Test-Path $m) -and (Get-ChildItem -Path $m -Filter "Aside*.lnk" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1)) { return $true }
@@ -94,8 +95,16 @@ if ($env:CLAUDERS_SKIP_ASIDE) {
         $installer = Join-Path $TmpDir "AsideInstaller.exe"
         Write-Info "내려받는 중... $($match.Value)"
         Invoke-WebRequest -Uri $match.Value -OutFile $installer -UseBasicParsing
-        Write-Info "설치 창이 뜨면 안내대로 눌러 주세요. 끝나면 여기로 돌아옵니다."
-        Start-Process -FilePath $installer -Wait
+        Write-Info "설치 중... 설치 창이 뜨면 안내대로 눌러 주세요. 끝나면 Aside 가 켜집니다 (켜 둔 채로 두세요)."
+        # -Wait 는 설치 프로그램이 띄운 Aside 브라우저가 닫힐 때까지 기다려서 여기서 멈춘다.
+        # 설치 프로그램이 끝나거나 Aside 가 켜지면 다음으로 넘어간다 (최대 10분).
+        $proc = Start-Process -FilePath $installer -PassThru
+        $deadline = (Get-Date).AddMinutes(10)
+        while ((Get-Date) -lt $deadline) {
+            if ($proc.HasExited) { break }
+            if (Get-Process -Name "Aside" -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 5; break }
+            Start-Sleep -Seconds 2
+        }
     } catch {
         Write-Info "설치 중 문제: $_"
     }
@@ -188,7 +197,13 @@ if ($env:CLAUDERS_SKIP_CLAUDE) {
 if ($AsideCli) {
     Write-Step "Claude Code 에 Aside 연결 중..."
     try {
+        # --target claude-code 는 Claude Code 를 한 번도 켜지 않은 컴퓨터에서 실패할 수 있다 — 그때는 스킬 폴더를 직접 짚는다
         & $AsideCli skills install --target claude-code *> $null
+        if ($LASTEXITCODE -ne 0) {
+            $skillsDir = Join-Path $env:USERPROFILE ".claude\skills"
+            New-Item -ItemType Directory -Force -Path $skillsDir | Out-Null
+            & $AsideCli skills install --path $skillsDir *> $null
+        }
         if ($LASTEXITCODE -eq 0) { Write-Success "연결 완료 — Claude Code 에서 「Aside로 ~해 줘」라고 하면 됩니다." }
         else { Write-Info "연결을 건너뜁니다. 나중에 터미널에서: aside skills install --target claude-code" }
     } catch {

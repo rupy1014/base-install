@@ -21,7 +21,8 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           aside --version
           claude --version
-          test -f "$HOME/.claude/skills/aside-browser/SKILL.md" && echo "aside skill ok"
+          test -f "$HOME/.claude/skills/aside-browser/SKILL.md"
+          echo "aside skill ok"
           zsh -ic 'command -v aside && command -v claude'
   windows:
     runs-on: windows-latest
@@ -48,5 +49,7 @@ jobs:
           if (Get-Command aside -ErrorAction SilentlyContinue) { aside --version }
           if (Get-Command claude -ErrorAction SilentlyContinue) { claude --version }
           "aside app dirs:"; Get-ChildItem "$env:LOCALAPPDATA\Aside" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
+          "aside process: "; Get-Process -Name "Aside" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path
+          "aside shortcuts: "; Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs","$env:ProgramData\Microsoft\Windows\Start Menu\Programs" -Filter "Aside*.lnk" -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
           "aside skill: " + (Test-Path "$env:USERPROFILE\.claude\skills\aside-browser\SKILL.md")
           exit $fail

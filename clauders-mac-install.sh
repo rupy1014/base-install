@@ -165,9 +165,12 @@ fi
 # ------------------------------------------------------------
 if [ -n "$ASIDE_CLI" ]; then
     print_step "Claude Code 에 Aside 연결 중..."
-    if "$ASIDE_CLI" skills install ${CLAUDERS_ASIDE_SKILL_ARGS:---target claude-code} > "$TMP/aside-skill.log" 2>&1; then
+    # --target claude-code 는 Claude Code 를 한 번도 켜지 않은 컴퓨터에서 실패할 수 있다 — 그때는 스킬 폴더를 직접 짚는다
+    if "$ASIDE_CLI" skills install ${CLAUDERS_ASIDE_SKILL_ARGS:---target claude-code} > "$TMP/aside-skill.log" 2>&1 \
+        || { mkdir -p "$HOME/.claude/skills" && "$ASIDE_CLI" skills install --path "$HOME/.claude/skills" >> "$TMP/aside-skill.log" 2>&1; }; then
         print_success "연결 완료 — Claude Code 에서 「Aside로 ~해 줘」라고 하면 됩니다."
     else
+        tail -n 5 "$TMP/aside-skill.log"
         print_info "연결을 건너뜁니다. 나중에 터미널에서: aside skills install --target claude-code"
     fi
 fi
