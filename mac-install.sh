@@ -356,3 +356,8 @@ else
     echo -e "  문제가 계속되면: https://github.com/anthropics/claude-code/issues"
     echo ""
 fi
+
+# 설치를 끝까지 확인하지 못했으면 실패로 끝낸다 — 이 스크립트를 부른 쪽(clauders-mac-install.sh)이 「준비 끝」이라고 하지 않게
+if [ "$FINAL_CHECK_PASSED" != true ]; then
+    exit 1
+fi

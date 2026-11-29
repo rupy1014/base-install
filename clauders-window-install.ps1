@@ -112,8 +112,22 @@ if ($env:CLAUDERS_SKIP_CLAUDE) {
 } else {
     Write-Step "Claude Code 설치 스크립트 실행..."
     try {
+        # 같은 창에서 iex 로 돌리면 window-install.ps1 의 exit 가 이 창까지 닫아 아래 요약이 안 나온다.
+        # 파일로 받아 자식 프로세스로 돌리고 끝난 코드만 본다.
+        # 임시 파일은 ASCII 경로에 둔다(한글 사용자 이름이 든 경로는 -File 인자에서 깨질 수 있다 — window-install.ps1 과 같은 자리).
+        # 한글이 든 스크립트라 BOM 있는 UTF-8 로 저장해야 Windows PowerShell 5.1 이 글자를 깨뜨리지 않는다.
+        $innerDir = "C:\claude-code"
+        if (-not (Test-Path $innerDir)) { New-Item -ItemType Directory -Path $innerDir -Force | Out-Null }
+        $inner = Join-Path $innerDir ("clauders-window-install-" + [guid]::NewGuid().ToString("N") + ".ps1")
         $script = Invoke-RestMethod -Uri "$BaseUrl/window-install.ps1"
-        Invoke-Expression $script
+        [System.IO.File]::WriteAllText($inner, $script, (New-Object System.Text.UTF8Encoding $true))
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $inner
+        $innerExit = $LASTEXITCODE
+        Remove-Item $inner -Force -ErrorAction SilentlyContinue
+        if ($innerExit -ne 0) {
+            Write-Err "Claude Code 설치가 끝까지 되지 않았습니다 (코드 $innerExit)."
+            $Failed.Add("Claude Code")
+        }
     } catch {
         Write-Err "Claude Code 설치 스크립트를 실행하지 못했습니다: $_"
         $Failed.Add("Claude Code")
